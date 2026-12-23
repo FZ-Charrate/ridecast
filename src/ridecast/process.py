@@ -10,7 +10,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 # ---------------------------------------------------------------- Settings
-ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = Path(__file__).resolve().parents[2] # ridecast/
 RAW_DIR = ROOT_DIR / "data" / "raw"
 OUTPUT_FILE = ROOT_DIR / "data" / "processed" / "hourly_counts.parquet"
 
@@ -38,8 +38,8 @@ def load_trips(spark: SparkSession) -> DataFrame:
     """Read the six files and stack them."""
     columns = ["PULocationID", "request_datetime", "pickup_datetime"]
     files = [RAW_DIR / f"fhvhv_tripdata_{month}.parquet" for month in MONTHS]
-    monthly = [spark.read.parquet(str(file)).select(columns) for file in files]
-    return reduce(lambda a, b: a.unionByName(b), monthly)
+    monthly = [spark.read.parquet(str(file)).select(columns) for file in files] # A list of spark dataframes
+    return reduce(lambda a, b: a.unionByName(b), monthly) #This just returns one big spark df
 
 
 def clean_trips(trips: DataFrame) -> DataFrame:
@@ -67,10 +67,17 @@ def count_per_hour(trips: DataFrame) -> DataFrame:
     # TODO 1a: add a column "hour": demand_time cut down to its hour.
     #   New function: F.date_trunc("hour", <column name>)
     #   Then add .cast("timestamp_ntz") to keep a time without time zone.
+
+    trips = trips.withColumn(
+    "hour",
+    F.date_trunc("hour", "demand_time").cast("timestamp_ntz") # This turns anything between hour i and hour i+1 (excluded) to i
+)
     #
     # TODO 1b: group by zone and hour, and count the rows in a column named "requests".
     #   Hint: groupBy(...).agg(F.count("*").alias(...))
-    raise NotImplementedError("TODO 1: count_per_hour")
+    counts = trips.groupBy("hour","zone").agg(F.count("*").alias("requests"))
+    return counts
+   
 
 
 def build_grid(spark: SparkSession, counts: DataFrame) -> DataFrame:
@@ -78,7 +85,7 @@ def build_grid(spark: SparkSession, counts: DataFrame) -> DataFrame:
     # TODO 2a: the list of zones: the different zones with a request before TRAIN_END.
     #   Hint: filter, select, distinct
     #   Think: why only the training period, and not all six months?
-    zones = ...
+    zones = counts.filter(F.col("hour") < F.lit(TRAIN_END)).select("zone").distinct()
 
     # Given: the first and last hour, as Spark timestamps
     first = F.lit(START).cast("timestamp_ntz")
@@ -91,11 +98,13 @@ def build_grid(spark: SparkSession, counts: DataFrame) -> DataFrame:
     #     F.explode(list)                turns that list into one row per item
     #   Start from spark.range(1), a table with a single row, and use .select(...)
     #   Don't forget .alias("hour")
-    hours = ...
+    hours =spark.range(1).select(F.explode(F.sequence(first, last, one_hour)).alias("hour"))
 
     # TODO 2c: combine every zone with every hour.
     #   New function: table_a.crossJoin(table_b)
-    raise NotImplementedError("TODO 2: build_grid")
+    hour_zone_pairs = zones.crossJoin(hours)
+    return hour_zone_pairs
+    
 
 
 def fill_zeros(grid: DataFrame, counts: DataFrame) -> DataFrame:
@@ -104,9 +113,12 @@ def fill_zeros(grid: DataFrame, counts: DataFrame) -> DataFrame:
     #   Hint: grid.join(counts, on=[...], how=...)
     #   Think: which "how" keeps the hours that have no match?
     #
+    requests = grid.join(counts, on = ["hour","zone"], how ="left")
     # TODO 3b: hours with no match have requests = null. Replace null with 0.
     #   New function: .fillna(value, subset=[...])
-    raise NotImplementedError("TODO 3: fill_zeros")
+    requests = requests.fillna(0, subset=["requests"])
+    return requests
+    
 
 
 def save(table: DataFrame) -> None:
@@ -115,7 +127,9 @@ def save(table: DataFrame) -> None:
 
     # TODO 4: sort by zone then hour, convert to pandas, and save to OUTPUT_FILE.
     #   Hint: orderBy, toPandas, then the pandas method to_parquet(path, index=False)
-    raise NotImplementedError("TODO 4: save")
+    pandas_table = table.orderBy("zone", "hour").toPandas()
+    pandas_table.to_parquet(OUTPUT_FILE,index=False)
+    
 
 
 # ---------------------------------------------------------------- Checks and main
