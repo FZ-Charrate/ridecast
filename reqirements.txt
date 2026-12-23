@@ -1,0 +1,22 @@
+# Data processing
+pyspark[sql]
+pandas
+pyarrow
+
+# Exploration
+ipykernel
+matplotlib
+
+# Modeling
+scikit-learn
+xgboost
+mlflow
+holidays
+
+# API
+fastapi
+uvicorn
+
+# Tests
+pytest
+httpx
